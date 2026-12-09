@@ -1,11 +1,15 @@
 # Command reference
 
-Everything you can do in AniCraft is a command: the menus, the shortcuts, the command palette (**Ctrl+K**, macOS **⌘K**), `anicraft-cli` and AI assistants over MCP all run the same 435 commands, listed here by menu. The id is what scripts and [working headless](../working-headless.md) use; the parameters are what a command takes as JSON. Commands that change the document are one undo step each. Your own shortcuts (**Help › Keyboard Shortcuts**) replace the defaults shown here; see the [shortcut reference](shortcuts.md).
+Everything you can do in AniCraft is a command: the menus, the shortcuts, the command palette (**Ctrl+K**, macOS **⌘K**), `anicraft-cli` and AI assistants over MCP all run the same 441 commands, listed here by menu. The id is what scripts and [working headless](../working-headless.md) use; the parameters are what a command takes as JSON. Commands that change the document are one undo step each. Your own shortcuts (**Help › Keyboard Shortcuts**) replace the defaults shown here; see the [shortcut reference](shortcuts.md).
 
 This page is generated from the command registry, so it always matches the version of AniCraft it came with.
 
 ## File
 
+- **Generate Layers…** `ai.panel`
+  Parameters: `{} reads what Generate Layers can do now: whether live calls are on, whether a key is set, the budget and what is spent`
+- **Animate with a Prompt…** `ai.motion`
+  Parameters: `{} reads what planning may do now: whether live calls are on, whether a key is set, the budget, what is spent and a plan's worst-case price`
 - **New** `file.new` · **Ctrl+N** (macOS **⌘N**)
   Parameters: `{width?, height?, fps?}`
 - **New from Sample** `file.new_sample`
@@ -353,6 +357,14 @@ This page is generated from the command registry, so it always matches the versi
 
 These commands have no menu item: the panels, the stage and the timeline use them, and so can scripts and assistants.
 
+- **Generate Image…** `ai.generate`
+  Parameters: `{prompt, out (where the reply is written: one file, or out_0.png … out_N.png beside it when the reply holds several images), size? ("1K": the only priced size), aspect? ("1:1", "16:9", "3:4", …), thinking? (low, medium, high), layers? (true: ask for separate full-canvas layers, background first), task? ("upscale" or "svg_layering"; omit for plain generation), image? (a local picture to edit, upscale or split into layers), mask? (a local binary PNG mask, white where the edit may go), confirm? (true: a call spends money)}`
+- **Place Generated Layers…** `ai.add_layers` · changes the document
+  Parameters: `{name? (what the new layers are called; default "Generated"), png? (a local PNG placed as one bitmap layer), pngs? (several PNGs placed as layers in z-order, first at the back; one undo step), svg? (a local SVG placed as layers, masks kept), x?, y? (top-left corner; default: centred on the stage), frame? (the first frame; default: the playhead)}`
+- **Plan Motion** `ai.plan`
+  Parameters: `{prompt, frames? (how many frames the plan covers; default 24), frame? (where it starts; default the playhead), layer? (the layer it animates; default the active one), thinking? (low, medium, high), confirm? (true: a call spends money)} → {steps, commands, usage, usd, spent_usd, budget_usd, over_budget}: commands, not a script`
+- **Apply Motion Plan** `ai.animate` · changes the document
+  Parameters: `{steps: [{command, params}, …] (as ai.plan returns; only the motion commands), frame? (where the playhead is left; default where it was)} one undo step; a failing step undoes the whole plan`
 - **Document Info** `doc.info`
   Parameters: `{}`
 - **Delete Template** `file.delete_template`

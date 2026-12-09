@@ -1266,6 +1266,43 @@ pub fn start_save_dialog(
     Some(rx)
 }
 
+/// An open dialog for a file that isn't a command's (a panel's picture or mask): `label` names
+/// the filter. `None` when cancelled.
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
+pub fn open_dialog(title: &str, label: &str, exts: &[&str]) -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title(title).add_filter(label, exts).pick_file()
+}
+
+/// `open_dialog` shown as [`start_file_dialog`] shows a command's: a sheet on `window` on macOS.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn start_open_dialog(title: &str, label: &str, exts: &[&str], window: &eframe::Frame, ui: eframe::egui::Context) -> Option<FileAnswer> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        let _ = tx.send(open_dialog(title, label, exts));
+        ui.request_repaint();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        type Answer = std::pin::Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>>;
+        let (sheet_tx, sheet_rx) = std::sync::mpsc::channel::<Answer>();
+        std::thread::Builder::new()
+            .name("file-dialog".into())
+            .spawn(move || {
+                if let Ok(answer) = sheet_rx.recv() {
+                    let _ = tx.send(pollster::block_on(answer).map(|f| f.path().to_path_buf()));
+                    ui.request_repaint();
+                }
+            })
+            .ok()?;
+        let d = rfd::AsyncFileDialog::new().set_title(title).add_filter(label, exts).set_parent(window);
+        // rfd begins the sheet here, on the main thread, as AppKit needs.
+        let _ = sheet_tx.send(Box::pin(d.pick_file()));
+    }
+    Some(rx)
+}
+
 /// In a browser: asks for a file with the browser's file picker. It arrives later through
 /// [`picked_file`]; nothing arrives if the user cancels. The desktop has [`file_dialog`].
 #[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables, dead_code))]

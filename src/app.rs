@@ -655,6 +655,10 @@ pub struct App {
     pub find: crate::find_panel::FindState,
     /// File › Publish Settings and the publish running or last run (ADR 0060).
     pub publish: crate::publish_panel::PublishState,
+    /// File › Generate Layers: the prompt, the running call and its uncommitted reply.
+    pub ai: crate::ai_panel::AiState,
+    /// File › Animate with a Prompt: the plan being made and the one waiting to be applied.
+    pub ai_motion: crate::ai_motion::MotionState,
     /// File › Import › Import Video while its window is open (ADR 0116).
     pub video_import: Option<crate::video_import::VideoImport>,
     /// The reference videos' pictures for the stage: decoded on demand, within a memory budget.
@@ -1009,6 +1013,8 @@ impl App {
             output_log: Vec::new(),
             find: Default::default(),
             publish: Default::default(),
+            ai: Default::default(),
+            ai_motion: Default::default(),
             video_import: None,
             video: Default::default(),
             video_failed: None,
@@ -1788,6 +1794,36 @@ impl App {
                 self.find.text = "ball".into();
                 self.find.with = "planet".into();
                 crate::find_panel::step(self, true);
+            }
+            Some("generate") | Some("ailayers") => {
+                // Generate Layers with a reply to show: the call itself needs a key and spends
+                // money, so a screenshot never makes one. The sample's frame stands in for it.
+                let dir = std::env::temp_dir().join("anicraft-generate-shot");
+                let _ = std::fs::create_dir_all(&dir);
+                let path = dir.join("rocket.png");
+                self.run("file.export_png", json!({"path": path.display().to_string(), "confirm": true}));
+                self.ai.prompt = "A small rocket over a dusk sky, flat colours".into(); // i18n-exempt: a sample prompt a user would type
+                self.ai.mode = crate::ai_panel::Mode::Layers;
+                self.ai.name = "Rocket".into(); // i18n-exempt: a sample layer name
+                self.ai.result = Some(crate::ai_panel::Outcome { files: vec![path.display().to_string()], images: 1, usd: 0.03 });
+                crate::ai_panel::open(self);
+            }
+            Some("animate") => {
+                // A plan to read, not applied: no call is made for a screenshot.
+                self.ai_motion.prompt = "The ball drops in, bounces twice and settles".into(); // i18n-exempt: a sample prompt a user would type
+                let commands = ["timeline.create_motion_tween", "motion.set_key", "motion.set_key", "motion.set_ease"];
+                let layer = self.s.layer.0;
+                self.ai_motion.plan = Some(crate::ai_motion::Plan {
+                    commands: commands.iter().map(|c| (*c).to_string()).collect(),
+                    steps: vec![
+                        json!({"command": "timeline.create_motion_tween", "params": {"layer": layer, "frame": 0}}),
+                        json!({"command": "motion.set_key", "params": {"property": "y", "value": 80, "frame": 0, "layer": layer}}),
+                        json!({"command": "motion.set_key", "params": {"property": "y", "value": 520, "frame": 12, "layer": layer}}),
+                        json!({"command": "motion.set_ease", "params": {"easing": "BounceOut", "property": "y", "frame": 0, "layer": layer}}),
+                    ],
+                    usd: 0.004,
+                });
+                crate::ai_motion::open(self);
             }
             Some("publish") | Some("publishreport") => {
                 // Publish Settings (ADR 0060) on the sample, saved in a temporary folder: the GIF
@@ -4210,6 +4246,18 @@ impl App {
             crate::publish_panel::open(self);
             return;
         }
+        if id == "ai.panel" {
+            // File › Generate Layers: its window (headless, the command reports whether a
+            // call is allowed now).
+            crate::ai_panel::open(self);
+            return;
+        }
+        if id == "ai.motion" {
+            // File › Animate with a Prompt: its window (headless, the command reports the
+            // price and whether a call is allowed now).
+            crate::ai_motion::open(self);
+            return;
+        }
         if id == "control.test_movie" {
             // Control › Test Movie: the player in its own window (headless, the command plays
             // the movie and reports).
@@ -5243,6 +5291,8 @@ impl eframe::App for App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         crate::plugin_export_ui::start_browse(self, frame, ui.ctx());
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::ai_panel::start_browse(self, frame, ui.ctx());
         #[cfg(target_arch = "wasm32")]
         let _ = frame;
     }
@@ -5274,7 +5324,7 @@ impl App {
     /// A file dialog was asked for or is up: a close waits for its Save As (`tabs::tick`).
     pub(crate) fn file_dialog_open(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        return self.file_request.is_some() || self.file_dialog.is_some();
+        return self.file_request.is_some() || self.file_dialog.is_some() || crate::ai_panel::sheet_pending(self);
         #[cfg(target_arch = "wasm32")]
         false
     }
@@ -5312,7 +5362,7 @@ impl App {
             // Not while a file dialog is up (a sheet on macOS, the plug-in Browse… one too): its
             // answer is for this document, and Quit would close the window under it.
             #[cfg(not(target_arch = "wasm32"))]
-            if self.file_dialog.is_some() || crate::plugin_export_ui::sheet_pending(self) {
+            if self.file_dialog.is_some() || crate::plugin_export_ui::sheet_pending(self) || crate::ai_panel::sheet_pending(self) {
                 platform::push_request(r);
                 continue;
             }
@@ -5451,6 +5501,8 @@ impl App {
         crate::find_panel::show(self, &ctx);
         crate::brush_panel::show(self, &ctx);
         crate::publish_panel::show(self, &ctx);
+        crate::ai_panel::show(self, &ctx);
+        crate::ai_motion::show(self, &ctx);
         crate::video_import::window(self, &ctx);
         crate::test_movie::show(self, &ctx);
         crate::envelope::show(self, &ctx);

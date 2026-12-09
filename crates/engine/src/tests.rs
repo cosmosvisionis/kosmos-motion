@@ -2564,6 +2564,86 @@ fn video_export_streams_frames_to_ffmpeg_or_explains_how_to_get_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Generated layers, a range and a soundtrack go out through ffmpeg: the frames asked for, a
+/// file whose duration is that range at the stage's frame rate, and an audio stream. Cancel
+/// stops before writing anything.
+#[test]
+fn generated_layers_export_with_range_audio_duration_and_cancel() {
+    use std::process::Command;
+    let program = std::env::var("ANICRAFT_FFMPEG").unwrap_or_else(|_| "ffmpeg".into());
+    let have = Command::new(&program).arg("-version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|st| st.success());
+    if !have {
+        eprintln!("no ffmpeg here: the generated-scene export was not tested");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("anicraft-ai-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Session::new(sample::demo());
+
+    // Two generated pictures, placed as layers in one step.
+    let png = |pixel: [u8; 4]| {
+        let rgba = pixel.repeat(16);
+        anicraft_doc::Bitmap::from_rgba(anicraft_doc::BitmapId(0), "generated", 4, 4, rgba).expect("a PNG").png.as_ref().clone()
+    };
+    let (back, front) = (dir.join("back.png"), dir.join("front.png"));
+    std::fs::write(&back, png([20, 30, 40, 255])).unwrap();
+    std::fs::write(&front, png([90, 80, 70, 255])).unwrap();
+    let added = run(&mut s, "ai.add_layers", json!({"pngs": [back.display().to_string(), front.display().to_string()], "name": "Generated", "frame": 0}));
+    assert_eq!(added["layers"], 3, "a folder and two generated layers");
+
+    // Half a second of sound, so the film has a track to carry.
+    let tone: Vec<f32> = (0..4_000).map(|i| (i as f32 / 8_000.0 * 440.0 * std::f32::consts::TAU).sin() * 0.2).collect();
+    let wav = dir.join("tone.wav");
+    std::fs::write(&wav, anicraft_doc::audio::wav::encode(8_000, 1, &tone, anicraft_doc::audio::wav::Bits::Int16)).unwrap();
+    run(&mut s, "file.import", json!({"path": wav.display().to_string()}));
+
+    // Four frames, at a tenth of the stage: progress reports them, and ffmpeg's own version.
+    let control = std::sync::Arc::new(crate::publish::Control::default());
+    s.job = Some(control.clone());
+    let out = dir.join("generated.mp4");
+    let v = run(&mut s, "file.export_video", json!({"path": out.display().to_string(), "from": 2, "to": 5, "scale": 0.1}));
+    assert_eq!(v["frames"], 4);
+    assert_eq!(v["audio"], true);
+    assert!(v["ffmpeg"].as_str().is_some_and(|s| s.contains("ffmpeg version")), "no version: {v}");
+    assert_eq!(control.progress(), (4, 4));
+    s.job = None;
+
+    // Cancel before the first batch: an error, and no file left behind.
+    let stopped = std::sync::Arc::new(crate::publish::Control::default());
+    stopped.cancel();
+    s.job = Some(stopped);
+    let cancelled = dir.join("cancelled.mp4");
+    let e = s.execute("file.export_video", &json!({"path": cancelled.display().to_string(), "from": 0, "to": 20, "scale": 0.1})).unwrap_err();
+    assert_eq!(e.to_string(), "cancelled");
+    assert!(!cancelled.exists());
+    s.job = None;
+
+    // The file playing for exactly the range, with its sound, as ffprobe reads it.
+    let probe = Command::new("ffprobe").arg("-version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|st| st.success());
+    if probe {
+        let wrote = out.clone();
+        let duration = |of: &str| {
+            let answer = Command::new("ffprobe")
+                .args(["-v", "error", "-show_entries", of, "-of", "default=nw=1:nk=1"])
+                .arg(&wrote)
+                .output()
+                .expect("ffprobe runs");
+            String::from_utf8_lossy(&answer.stdout).trim().to_string()
+        };
+        let seconds: f64 = duration("format=duration").parse().unwrap_or(0.0);
+        let wanted = 4.0 / f64::from(s.doc.stage.fps);
+        assert!((seconds - wanted).abs() < 0.06, "duration {seconds} s, wanted {wanted} s");
+        assert!(!duration("stream=codec_name").is_empty(), "no streams");
+        let streams = Command::new("ffprobe")
+            .args(["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name", "-of", "default=nw=1:nk=1"])
+            .arg(&out)
+            .output()
+            .expect("ffprobe runs");
+        assert_eq!(String::from_utf8_lossy(&streams.stdout).trim(), "aac", "the soundtrack is in the film");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// An 8×8 solid red JPEG (made with ffmpeg for this test).
 const TINY_JPEG_HEX: &str = "ffd8ffe000104a46494600010200000100010000fffe000f4c61766336332e322e31303000ffdb0043000804040404040505050505050606060606060606060606060607070708080807070706060707080808080909090808080809090a0a0a0c0c0b0b0e0e0e111114ffc4004c0001010000000000000000000000000000000601010100000000000000000000000000000607100100000000000000000000000000000000110100000000000000000000000000000000ffc00011080008000803012200021100031100ffda000c03010002110311003f008b004d7f7fffd9";
 

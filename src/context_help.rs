@@ -204,6 +204,9 @@ impl Dialog {
 /// within one (`file.export`). Every namespace in the registry has a row (checked by test).
 pub const COMMAND_TOPICS: &[(&str, &str)] = &[
     ("actions.", "interactivity.md#the-actions-panel"),
+    ("ai.", "images-and-sound.md#generate-layers"),
+    ("ai.plan", "images-and-sound.md#animate-with-a-prompt"),
+    ("ai.animate", "images-and-sound.md#animate-with-a-prompt"),
     ("align.", "drawing.md#align-and-distribute"),
     ("arrange.", "drawing.md#stacking-order"),
     ("array.", "drawing.md#arrays"),

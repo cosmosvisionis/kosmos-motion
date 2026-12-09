@@ -89,6 +89,71 @@ bitmap in the Library (named **Bitmap 1**, **Bitmap 2**, …) and puts that bitm
 selection was, on the topmost of its layers. The bitmap covers the selection's bounds on whole
 pixels, at one pixel per stage unit, up to 4096 × 4096 pixels. Undo brings the artwork back.
 
+## Generate Layers
+
+**File › Generate Layers…** turns a written prompt, a photo, or a masked edit into artwork and
+puts it on the timeline. It asks an image service over the internet, and each picture costs
+money: read the price in the window before you press Generate.
+
+### Turning it on
+
+Generation is off until the operator turns it on, so a stray click can never spend money. Set
+two environment variables before starting AniCraft:
+
+- `KOSMOS_AI_LIVE=1` allows calls that spend money.
+- `KOSMOS_AI_KEY` holds the service's API key.
+
+The window says which one is missing. Without both, Generate is unavailable; everything else
+in AniCraft works as usual.
+
+The budget is **$10 in any 30 days**, kept in `~/.kosmos-motion/ai-spend.json`; a call that
+would go past it is refused. `KOSMOS_AI_BUDGET_USD` changes the cap.
+
+### The modes
+
+| Mode | What comes back |
+|---|---|
+| One picture | A single image, placed as a bitmap layer |
+| Separate layers | Three to six full-canvas layers, background first |
+| Layers from a photo | A photo split into the parts the service tells apart |
+| Upscale a photo | The chosen picture, larger |
+| Edit inside a mask | The chosen picture, changed only where the mask is white |
+
+The shape sets the reply's proportions: square, wide, portrait or tall. The reply is 1K, the
+only size with a fixed price.
+
+### Placing it
+
+The window previews the first picture and says what the call returned and cost. **Place at
+playhead** adds every layer in one undo step, centred on the stage, with keyframes from the
+playhead to the end of the timeline. **Ctrl+Z** (**⌘Z** on macOS) removes the whole insert.
+
+The call runs in the background, so the editor keeps working while it waits. **Cancel** stops
+waiting, but a request already sent may still be billed. The reply is written to a temporary
+folder; the document keeps its own copy, so it does not need those files afterwards.
+
+Generation needs the desktop app: a browser cannot reach the image service.
+
+### Animate with a prompt
+
+**File › Animate with a Prompt…** turns a sentence into keyframes and tweens on the active
+layer. It asks a text model for a **plan**: a list of commands, not free-form script. The window
+shows every step and what it cost before anything changes; **Apply** runs the plan as one undo
+step, and a step that fails undoes the whole plan.
+
+A plan may only:
+
+- go to a frame, add or clear keyframes;
+- create a motion or classic tween and set its easing;
+- set property keys (x, y, scale, rotation, skew, alpha, brightness, tint) and their eases;
+- transform or fade the selected artwork, or select elements and layers.
+
+It cannot touch files, preferences, plug-ins or money. Frames are 0-based. When the plan is
+done the playhead is where it was before.
+
+Planning costs a fraction of a cent — at most about $0.02 at the published price, and nothing
+on the free tier — counted in the same 30-day budget as pictures.
+
 ## Importing SVG drawings
 
 SVG files from illustration tools come in as artwork you can keep editing, not as a flat picture.

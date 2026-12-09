@@ -70,6 +70,7 @@ AniCraft is an open-source, native, clean-room 2D animation studio in Rust only 
 ```text
 crates/geom     L0  Vec2, Affine, Rect, Path, flattening, hit testing
 crates/xml      L0  Bounded XML reader shared by the XFL and SVG importers
+crates/ai       L0  Image generation client: request, reply parsing, spend ledger
 crates/plugins  L0  Sandboxed WebAssembly plug-ins: wasmi host, ABI v1, limits (ADR 0017)
 crates/audio    L0  WAV, Ogg Vorbis and MP3 decoding, mixing, resampling, peaks (ADR 0020)
 crates/actions  L0  Timeline action IR, button events, frame scripts (ADR 0024)

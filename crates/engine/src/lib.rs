@@ -9,6 +9,7 @@ pub mod access;
 mod anim;
 pub mod left_out;
 mod cmds_actions;
+mod cmds_ai;
 mod cmds_bone;
 mod cmds_warp;
 pub mod cmds_brush;
@@ -167,6 +168,7 @@ impl CommandSpec {
 /// All commands, in menu order.
 pub fn commands() -> Vec<CommandSpec> {
     let mut v = Vec::new();
+    v.extend(cmds_ai::specs());
     v.extend(cmds_file::specs());
     v.extend(plugin_export::specs());
     v.extend(cmds_envelope::specs());
@@ -1513,6 +1515,8 @@ pub fn element_label(doc: &Document, e: &Element) -> String {
 mod tests;
 #[cfg(test)]
 mod access_tests;
+#[cfg(test)]
+mod ai_tests;
 
 #[cfg(test)]
 mod parenting_tests;

@@ -272,6 +272,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "anicraft-ai"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
 name = "anicraft-audio"
 version = "0.3.0"
 dependencies = [
@@ -317,6 +326,7 @@ dependencies = [
 name = "anicraft-engine"
 version = "0.3.0"
 dependencies = [
+ "anicraft-ai",
  "anicraft-doc",
  "anicraft-fla",
  "anicraft-geom",

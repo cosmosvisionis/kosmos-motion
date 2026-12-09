@@ -401,6 +401,14 @@ pub(crate) fn is_image(path: &std::path::Path) -> bool {
     matches!(ext.as_deref(), Some("png" | "jpg" | "jpeg" | "bmp" | "webp" | "gif"))
 }
 
+/// One layer of a drawing being imported to the stage.
+pub(crate) struct StageLayer {
+    pub(crate) name: Option<String>,
+    pub(crate) visible: bool,
+    pub(crate) mask: Option<anicraft_svg::ImportedMask>,
+    pub(crate) elements: Vec<anicraft_svg::ImportedElement>,
+}
+
 /// Import to Stage: the drawing's shapes and text become editable elements on a new layer
 /// named after the file, in a keyframe at the playhead, selected, as one undo step. A drawing
 /// with clip paths or masks becomes a folder named after the file, with mask layers over the
@@ -423,12 +431,6 @@ pub(crate) fn import_to_stage(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(EngineError::Format(format!("{} is too large to import", path.display())));
     }
     let bytes = crate::vfs::read(&path)?;
-    struct StageLayer {
-        name: Option<String>,
-        visible: bool,
-        mask: Option<anicraft_svg::ImportedMask>,
-        elements: Vec<anicraft_svg::ImportedElement>,
-    }
     let (width, height, mut layers, bitmap, report_summary, skipped, missing_fonts) = if ext.as_deref() == Some("svg") {
         let drawing = anicraft_svg::import(&bytes).map_err(|e| EngineError::Format(format!("{}: {e}", path.display())))?;
         if drawing.is_empty() {
@@ -547,65 +549,15 @@ pub(crate) fn import_to_stage(s: &mut Session, p: &Value) -> Result<Value> {
         layer.normalize();
         (layer.id, ids, 1, None)
     } else {
-        // Clips and masks (ADR 0021): a folder named after the file holding, top first, each
-        // run of artwork, with a mask layer over the runs that are masked.
-        let made = layers.len() + masks + 1;
-        let tl = s.timeline();
-        if tl.layers.len() + made > 1000 {
-            return Err(EngineError::State(format!("importing {} would make {made} layers; a timeline holds at most 1000", path.display())));
-        }
         // Above the active layer, beside it; above its whole mask group when it is masked.
+        let tl = s.timeline();
         let mut at = s.active_layer_index().unwrap_or(0);
         let mut parent = tl.layers.get(at).and_then(|l| l.parent);
         if let Some(m) = parent.and_then(|pid| tl.layer(pid)).filter(|m| m.kind == anicraft_doc::LayerKind::Mask) {
             parent = m.parent;
             at = tl.layers.iter().position(|l| l.id == m.id).unwrap_or(at);
         }
-        let palette = [0x4fa3ff, 0xff6b4a, 0x66bb6a, 0xffd54a, 0xba68c8, 0x4dd0e1, 0xff8a65];
-        let mut color = tl.layers.len();
-        let mut new_layer = |s: &mut Session, name: String, kind: anicraft_doc::LayerKind, parent: Option<anicraft_doc::LayerId>| {
-            let mut l = anicraft_doc::Layer::new(anicraft_doc::LayerId(s.doc.alloc_id()), name);
-            l.kind = kind;
-            l.parent = parent;
-            color += 1;
-            l.color = anicraft_doc::Rgba::hex(palette[color % palette.len()]);
-            l
-        };
-        let mut folder = new_layer(s, name, anicraft_doc::LayerKind::Folder, parent);
-        folder.keyframes.clear();
-        let fid = folder.id;
-        let mut stack = vec![folder];
-        let mut top: Option<(anicraft_doc::LayerId, Vec<anicraft_doc::ElementId>)> = None;
-        for (n, l) in layers.into_iter().enumerate().rev() {
-            let mut inside = Some(fid);
-            if let Some(mask) = l.mask {
-                let label = if mask.name.is_empty() { "Mask".to_string() } else { mask.name.clone() };
-                let mut ml = new_layer(s, label, anicraft_doc::LayerKind::Mask, Some(fid));
-                // Mask layers are locked, as Animate keeps them: the mask shows, its edge hides.
-                ml.locked = true;
-                ml.mask_mode = mask.mode;
-                ml.keyframes = keys(elements(s, mask.elements));
-                inside = Some(ml.id);
-                stack.push(ml);
-            }
-            let layer_name = l.name.unwrap_or_else(|| format!("Layer {}", n + 1));
-            let mut cl = new_layer(s, layer_name, anicraft_doc::LayerKind::Normal, inside);
-            cl.visible = l.visible;
-            let els = elements(s, l.elements);
-            if top.is_none() {
-                top = Some((cl.id, els.iter().map(|e| e.id).collect()));
-            }
-            cl.keyframes = keys(els);
-            stack.push(cl);
-        }
-        let tl = crate::editing::edited_mut(&mut s.doc, s.scene, &s.editing)?;
-        for (k, l) in stack.into_iter().enumerate() {
-            tl.layers.insert((at + k).min(tl.layers.len()), Arc::new(l));
-        }
-        tl.repair_masks();
-        let (lid, ids) = top.unwrap_or((fid, Vec::new()));
-        s.layer = lid;
-        (lid, ids, made, Some(fid.0))
+        insert_svg_layers(s, layers, place, frame, &name, at, parent)?
     };
     if match_stage {
         s.doc.stage = stage;
@@ -625,6 +577,87 @@ pub(crate) fn import_to_stage(s: &mut Session, p: &Value) -> Result<Value> {
         "skipped": skipped,
         "missing_fonts": missing_fonts,
     }))
+}
+
+/// Builds the folder and mask layers for an imported drawing with clips or masks (ADR 0021),
+/// inserts them at `at` under `parent`, and returns the selected top layer, its element ids,
+/// how many layers were made, and the folder's id.
+pub(crate) fn insert_svg_layers(
+    s: &mut Session,
+    layers: Vec<StageLayer>,
+    place: anicraft_geom::Affine,
+    frame: u32,
+    name: &str,
+    at: usize,
+    parent: Option<anicraft_doc::LayerId>,
+) -> Result<(anicraft_doc::LayerId, Vec<anicraft_doc::ElementId>, usize, Option<u64>)> {
+    // Clips and masks: a folder named after the file holding, top first, each run of artwork,
+    // with a mask layer over the runs that are masked.
+    let masks = layers.iter().filter(|l| l.mask.is_some()).count();
+    let made = layers.len() + masks + 1;
+    if s.timeline().layers.len() + made > 1000 {
+        return Err(EngineError::State(format!("importing would make {made} layers; a timeline holds at most 1000")));
+    }
+    let end = s.frame_count().max(frame + 1);
+    let elements = |s: &mut Session, list: Vec<anicraft_svg::ImportedElement>| -> Vec<Arc<anicraft_doc::Element>> {
+        list.into_iter()
+            .map(|e| {
+                let id = anicraft_doc::ElementId(s.doc.alloc_id());
+                Arc::new(anicraft_doc::Element { id, name: e.name, transform: place.mul(&e.transform), color: anicraft_doc::ColorEffect::opacity(e.alpha), kind: e.kind })
+            })
+            .collect()
+    };
+    // Empty before the playhead, the drawing from the playhead to the end of the timeline.
+    let keys = |els: Vec<Arc<anicraft_doc::Element>>| -> Vec<Arc<anicraft_doc::Keyframe>> {
+        let mut key = anicraft_doc::Keyframe::new(frame, end - frame);
+        key.elements = els;
+        if frame == 0 { vec![Arc::new(key)] } else { vec![Arc::new(anicraft_doc::Keyframe::new(0, frame)), Arc::new(key)] }
+    };
+    let palette = [0x4fa3ff, 0xff6b4a, 0x66bb6a, 0xffd54a, 0xba68c8, 0x4dd0e1, 0xff8a65];
+    let mut color = s.timeline().layers.len();
+    let mut new_layer = |s: &mut Session, name: String, kind: anicraft_doc::LayerKind, parent: Option<anicraft_doc::LayerId>| {
+        let mut l = anicraft_doc::Layer::new(anicraft_doc::LayerId(s.doc.alloc_id()), name);
+        l.kind = kind;
+        l.parent = parent;
+        color += 1;
+        l.color = anicraft_doc::Rgba::hex(palette[color % palette.len()]);
+        l
+    };
+    let mut folder = new_layer(s, name.to_string(), anicraft_doc::LayerKind::Folder, parent);
+    folder.keyframes.clear();
+    let fid = folder.id;
+    let mut stack = vec![folder];
+    let mut top: Option<(anicraft_doc::LayerId, Vec<anicraft_doc::ElementId>)> = None;
+    for (n, l) in layers.into_iter().enumerate().rev() {
+        let mut inside = Some(fid);
+        if let Some(mask) = l.mask {
+            let label = if mask.name.is_empty() { "Mask".to_string() } else { mask.name.clone() };
+            let mut ml = new_layer(s, label, anicraft_doc::LayerKind::Mask, Some(fid));
+            // Mask layers are locked, as Animate keeps them: the mask shows, its edge hides.
+            ml.locked = true;
+            ml.mask_mode = mask.mode;
+            ml.keyframes = keys(elements(s, mask.elements));
+            inside = Some(ml.id);
+            stack.push(ml);
+        }
+        let layer_name = l.name.unwrap_or_else(|| format!("Layer {}", n + 1));
+        let mut cl = new_layer(s, layer_name, anicraft_doc::LayerKind::Normal, inside);
+        cl.visible = l.visible;
+        let els = elements(s, l.elements);
+        if top.is_none() {
+            top = Some((cl.id, els.iter().map(|e| e.id).collect()));
+        }
+        cl.keyframes = keys(els);
+        stack.push(cl);
+    }
+    let tl = crate::editing::edited_mut(&mut s.doc, s.scene, &s.editing)?;
+    for (k, l) in stack.into_iter().enumerate() {
+        tl.layers.insert((at + k).min(tl.layers.len()), Arc::new(l));
+    }
+    tl.repair_masks();
+    let (lid, ids) = top.unwrap_or((fid, Vec::new()));
+    s.layer = lid;
+    Ok((lid, ids, made, Some(fid.0)))
 }
 
 /// A stage has whole-pixel edges. Round up so the imported drawing fits at its original scale.
@@ -708,7 +741,7 @@ fn timeline_len(s: &Session, id: anicraft_doc::SymbolId) -> usize {
 /// A PNG, JPEG, BMP, WebP or GIF as a bitmap in the document, and the one shape that shows it:
 /// a rectangle of the image's size filled with it. Non-PNG images are kept as PNG (lossless,
 /// so nothing degrades; animated GIF and WebP keep their first frame).
-fn import_image(s: &mut Session, path: &std::path::Path, bytes: Vec<u8>) -> Result<anicraft_svg::SvgImport> {
+pub(crate) fn import_image(s: &mut Session, path: &std::path::Path, bytes: Vec<u8>) -> Result<anicraft_svg::SvgImport> {
     let id = anicraft_doc::BitmapId(s.doc.alloc_id());
     let name: String = path.file_name().map_or_else(|| "image".into(), |n| n.to_string_lossy().chars().take(128).collect());
     let bitmap = anicraft_doc::Bitmap::from_image(id, name.clone(), bytes).map_err(|e| EngineError::Format(format!("{}: {e}", path.display())))?;
@@ -849,6 +882,17 @@ pub(crate) fn ffmpeg_program(p: &Value) -> Result<std::ffi::OsString> {
     Ok(crate::video::program(opt_str(p, "ffmpeg")?))
 }
 
+/// The first line of `program -version`, for the export's report; empty when it can't be asked.
+fn ffmpeg_version(program: &std::ffi::OsStr) -> String {
+    std::process::Command::new(program)
+        .arg("-version")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").chars().take(160).collect())
+        .unwrap_or_default()
+}
+
 /// Export Video: movie frames streamed in order to the user's own ffmpeg (AniCraft bundles no
 /// video encoder; see docs/legal/compliance.md). `.webm` is VP9 (royalty-free); `.mp4` is H.264
 /// from whatever encoder that ffmpeg has. Frames render in parallel batches; odd sizes are
@@ -878,6 +922,7 @@ fn export_video(s: &mut Session, p: &Value) -> Result<Value> {
     let view = View::stage(&s.doc, scale_param(p)?);
     let (w, h, fps) = (view.width, view.height, s.doc.stage.fps);
     let program = ffmpeg_program(p)?;
+    let version = ffmpeg_version(&program);
     let size = format!("{w}x{h}");
     let rate = format!("{fps}");
     // The soundtrack (when the movie has sounds) goes to ffmpeg as a WAV beside the frames.
@@ -923,6 +968,9 @@ fn export_video(s: &mut Session, p: &Value) -> Result<Value> {
     });
     let doc = &s.doc;
     let job = s.job.as_deref();
+    if let Some(j) = job {
+        j.begin(u64::from(to - from + 1));
+    }
     let mut written = 0u32;
     let cut = LeftOut::default();
     let mut failure: Option<EngineError> = None;
@@ -965,7 +1013,7 @@ fn export_video(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(EngineError::Format(format!("ffmpeg could not make the video ({status}): {}", if tail.is_empty() { "no message".to_string() } else { tail.join(" | ") })));
     }
     let bytes = crate::vfs::len(&path).unwrap_or(0);
-    Ok(cut.noted(json!({"written": path.display().to_string(), "frames": written, "bytes": bytes, "width": w, "height": h, "fps": fps, "audio": track.is_some()})))
+    Ok(cut.noted(json!({"written": path.display().to_string(), "frames": written, "bytes": bytes, "width": w, "height": h, "fps": fps, "audio": track.is_some(), "ffmpeg": version})))
 }
 
 fn export_sequence(s: &mut Session, p: &Value) -> Result<Value> {

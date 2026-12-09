@@ -31,6 +31,7 @@ app/                         workspace root; the root package is the desktop app
     geom      L0  Vec2, Affine (+ decompose/compose for tweening), Rect, Path, flattening, hit test,
                   planar merge (merge drawing, ADR 0031), brush sweeps (ADR 0033)
     xml       L0  Bounded XML element reader shared by the importers (XFL, SVG)
+    ai        L0  Image generation client: request body, reply parser, spend ledger
     plugins   L0  WebAssembly plug-in sandbox (wasmi): ABI v1, limits, manifest, registry (ADR 0017)
     audio     L0  Sound decoding (WAV, Ogg Vorbis, MP3), pure mixing/resampling, WAV, waveform peaks
     actions   L0  Timeline action IR: stop/play/goto, instance targets, button events, frame scripts
